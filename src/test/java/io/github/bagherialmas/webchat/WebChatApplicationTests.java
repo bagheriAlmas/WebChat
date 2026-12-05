@@ -14,7 +14,6 @@ import tools.jackson.databind.json.JsonMapper;
 import org.springframework.boot.test.web.server.LocalServerPort;
 
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
@@ -25,13 +24,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -62,61 +59,56 @@ class WebChatApplicationTests {
     private MockMvc mvc;
 
     @Test
-    void publicPagesAreAccessibleAndProtectedPagesRequireAuthentication() throws Exception {
-        mvc.perform(get("/login")).andExpect(status().isOk());
-        mvc.perform(get("/register")).andExpect(status().isOk());
-        mvc.perform(get("/home")).andExpect(redirectedUrl("/login"));
-        mvc.perform(get("/private")).andExpect(redirectedUrl("/login"));
-        mvc.perform(post("/register")).andExpect(status().isForbidden());
-
-        Cookie invalidToken = new Cookie("webchat_token", "invalid");
-        mvc.perform(get("/home").cookie(invalidToken))
-                .andExpect(redirectedUrl("/login"))
-                .andExpect(cookie().maxAge("webchat_token", 0));
-        mvc.perform(get("/login").cookie(invalidToken)).andExpect(status().isOk());
+    void backendServesOnlyApiAndReturnsJsonAuthenticationErrors() throws Exception {
+        for (String page : List.of("/", "/login", "/register", "/home", "/chat.js", "/styles.css")) {
+            mvc.perform(get(page)).andExpect(status().isNotFound());
+        }
+        var denied = mvc.perform(get("/api/users/me")).andExpect(status().isUnauthorized()).andReturn();
+        assertThat(response(denied).path("code").asText()).isEqualTo("INVALID_AUTHENTICATION");
+        assertThat(denied.getResponse().getHeader("Location")).isNull();
+        mvc.perform(get("/api/users/me").cookie(new Cookie("webchat_token", "invalid")))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
-    void userCanRegisterSignInViewHomeAndSignOut() throws Exception {
-        MvcResult registerPage = mvc.perform(get("/register")).andReturn();
-        mvc.perform(post("/register")
-                        .cookie(csrfCookie(registerPage))
-                        .param("_csrf", csrfValue(registerPage))
-                        .param("name", "Mahdi <test>")
-                        .param("username", "mahdi")
-                        .param("email", "mahdi@example.com")
-                        .param("password", "example-password"))
-                .andExpect(redirectedUrl("/login?registered"));
+    void browserAuthUsesCsrfAndRotatesHttpOnlyCookies() throws Exception {
+        registerAndLogin("browser-api");
+        String base = "/api/auth/browser";
+        String credentials = """
+                {"identifier":"browser-api","password":"example-password"}
+                """;
+        mvc.perform(post(base + "/login").header("Authorization", "Bearer invalid")
+                        .contentType("application/json").content(credentials))
+                .andExpect(status().isForbidden());
 
-        MvcResult loginPage = mvc.perform(get("/login")).andReturn();
-        mvc.perform(post("/login")
-                        .cookie(csrfCookie(loginPage))
-                        .param("_csrf", csrfValue(loginPage))
-                        .param("username", "mahdi@example.com")
-                        .param("password", "wrong-password"))
-                .andExpect(redirectedUrl("/login?error"));
+        MvcResult csrfResult = mvc.perform(get(base + "/csrf").secure(true))
+                .andExpect(status().isOk()).andReturn();
+        JsonNode proof = response(csrfResult);
+        String header = proof.path("headerName").asText();
+        String csrf = proof.path("token").asText();
+        Cookie csrfCookie = Objects.requireNonNull(csrfResult.getResponse().getCookie("XSRF-TOKEN"));
 
-        MvcResult login = mvc.perform(post("/login").secure(true)
-                        .cookie(csrfCookie(loginPage))
-                        .param("_csrf", csrfValue(loginPage))
-                        .param("username", "MAHDI@example.com")
-                        .param("password", "example-password"))
-                .andExpect(redirectedUrl("/home"))
+        MvcResult login = mvc.perform(post(base + "/login").secure(true)
+                        .cookie(csrfCookie).header(header, csrf).contentType("application/json").content(credentials))
+                .andExpect(status().isNoContent())
                 .andExpect(cookie().httpOnly("webchat_token", true))
-                .andExpect(cookie().secure("webchat_token", true))
-                .andReturn();
-        Cookie token = Objects.requireNonNull(login.getResponse().getCookie("webchat_token"));
+                .andExpect(cookie().httpOnly("webchat_refresh", true))
+                .andExpect(cookie().secure("webchat_token", true)).andReturn();
+        Cookie access = Objects.requireNonNull(login.getResponse().getCookie("webchat_token"));
+        Cookie refresh = Objects.requireNonNull(login.getResponse().getCookie("webchat_refresh"));
+        mvc.perform(get("/api/users/me").cookie(access)).andExpect(status().isOk());
+        mvc.perform(post(base + "/refresh").cookie(refresh)).andExpect(status().isForbidden());
 
-        MvcResult home = mvc.perform(get("/home").cookie(token))
-                .andExpect(status().isOk())
-                .andExpect(content().string(containsString("Mahdi &lt;test&gt;")))
-                .andReturn();
-
-        mvc.perform(post("/logout").cookie(token, csrfCookie(home), Objects.requireNonNull(login.getResponse().getCookie("webchat_refresh")))
-                        .param("_csrf", csrfValue(home)))
-                .andExpect(redirectedUrl("/login?logout"))
-                .andExpect(cookie().maxAge("webchat_token", 0));
-        mvc.perform(get("/api/users/me").cookie(token)).andExpect(status().isUnauthorized());
+        MvcResult renewed = mvc.perform(post(base + "/refresh").secure(true)
+                        .cookie(csrfCookie, refresh).header(header, csrf))
+                .andExpect(status().isNoContent()).andReturn();
+        Cookie replacement = Objects.requireNonNull(renewed.getResponse().getCookie("webchat_refresh"));
+        assertThat(replacement.getValue()).isNotEqualTo(refresh.getValue());
+        mvc.perform(post(base + "/logout").secure(true).cookie(csrfCookie, replacement).header(header, csrf))
+                .andExpect(status().isNoContent())
+                .andExpect(cookie().maxAge("webchat_token", 0))
+                .andExpect(cookie().maxAge("webchat_refresh", 0));
+        mvc.perform(get("/api/users/me").cookie(access)).andExpect(status().isUnauthorized());
     }
 
     @LocalServerPort
@@ -382,11 +374,11 @@ class WebChatApplicationTests {
         String ticket = response(mvc.perform(get("/api/socket-csrf")
                 .cookie(new Cookie("webchat_token", access))).andExpect(status().isOk()).andReturn())
                 .path("token").asText();
-        try (Stomp browser = new Stomp(access, "http://localhost:8080")) {
+        try (Stomp browser = new Stomp(access, "http://localhost:4200")) {
             browser.browserConnect(ticket);
             assertThat(browser.next()).startsWith("CONNECTED");
         }
-        try (Stomp replay = new Stomp(access, "http://localhost:8080")) {
+        try (Stomp replay = new Stomp(access, "http://localhost:4200")) {
             replay.browserConnect(ticket);
             assertThat(replay.next()).startsWith("ERROR");
         }
@@ -779,14 +771,4 @@ class WebChatApplicationTests {
         }
     }
 
-    private Cookie csrfCookie(MvcResult page) {
-        return Objects.requireNonNull(page.getResponse().getCookie("XSRF-TOKEN"));
-    }
-
-    private String csrfValue(MvcResult page) throws Exception {
-        var matcher = Pattern.compile("name=\"_csrf\" value=\"([^\"]+)\"")
-                .matcher(page.getResponse().getContentAsString());
-        assertThat(matcher.find()).isTrue();
-        return matcher.group(1);
-    }
 }

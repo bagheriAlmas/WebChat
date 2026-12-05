@@ -21,7 +21,7 @@ webchat:
   production: false
   metrics-token: ${MANAGEMENT_METRICS_TOKEN:}
   websocket:
-    origins: ${WS_ALLOWED_ORIGINS:http://localhost:8080,http://127.0.0.1:8080}
+    origins: ${WS_ALLOWED_ORIGINS:http://localhost:8080,http://127.0.0.1:8080,http://localhost:4200,http://127.0.0.1:4200}
     heartbeat-ms: ${WS_HEARTBEAT_MS:10000}
     inactivity-seconds: ${WS_INACTIVITY_SECONDS:35}
     per-user-limit: ${WS_PER_USER_LIMIT:5}

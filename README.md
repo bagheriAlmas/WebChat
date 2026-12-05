@@ -1,6 +1,6 @@
 # WebChat
 
-WebChat is a single-instance private messenger built with Java 21, Spring Boot, Spring Security, JPA, PostgreSQL, Flyway, and WebSocket/STOMP. The browser interface uses Thymeleaf and JavaScript. User profiles and authentication are separate from conversations, message handling, presence, and reconnect synchronization. JPA manages accounts, while relational projections and atomic updates use parameterized SQL for the chat workflows.
+WebChat is a single-instance private messenger built with Java 21, Spring Boot, Spring Security, JPA, PostgreSQL, Flyway, and WebSocket/STOMP. The Spring application serves the REST API and STOMP endpoint. The Angular client is a separate workspace in `frontend/`. User profiles and authentication are separate from conversations, message handling, presence, and reconnect synchronization. JPA manages accounts, while relational projections and atomic updates use parameterized SQL for the chat workflows.
 
 ## Run locally
 
@@ -9,14 +9,14 @@ docker compose up -d --wait
 ./mvnw spring-boot:run
 ```
 
-Open [the application](http://localhost:8080) in two browser profiles. Register a different user in each, sign in, and search for the other user's username. PostgreSQL listens on `127.0.0.1:5432`. Flyway runs at application startup. Hibernate validates the schema.
+The API listens at `http://localhost:8080`. Use the REST examples below or start the Angular workspace. PostgreSQL listens on `127.0.0.1:5432`. Flyway runs at application startup. Hibernate validates the schema.
 
 | Setting | Local default or behavior |
 | --- | --- |
 | `DB_URL` | `jdbc:postgresql://localhost:5432/webchat` |
 | `DB_USERNAME`, `DB_PASSWORD` | `postgres`, `webchat-local` for the local Compose database |
 | `JWT_SECRET` | Base64-encoded random key of at least 32 bytes. When unset locally, the key is generated at startup |
-| `WS_ALLOWED_ORIGINS` | Comma-separated origins. Defaults to localhost and 127.0.0.1 on port 8080 |
+| `WS_ALLOWED_ORIGINS` | Comma-separated origins. Defaults to localhost and 127.0.0.1 on ports 8080 and 4200 |
 | `WS_HEARTBEAT_MS`, `WS_INACTIVITY_SECONDS` | 10000 and 35 |
 | `WS_PER_USER_LIMIT`, `WS_CONNECTION_LIMIT` | 5 and 1000 |
 | `SPRING_PROFILES_ACTIVE` | Set to `production` for required credentials, signing key, HTTPS, and explicit HTTPS origins |
@@ -24,9 +24,52 @@ Open [the application](http://localhost:8080) in two browser profiles. Register 
 
 For production, terminate TLS in the application or at a trusted proxy. With a proxy, sanitize client-supplied forwarding headers and set `SERVER_FORWARD_HEADERS_STRATEGY=FRAMEWORK` so Spring sees the HTTPS scheme. Keep the management endpoint on a restricted network and send the separate metrics token in the `X-Management-Token` header to `GET /actuator/metrics`. Generate a signing key using `openssl rand -base64 32`. Back up PostgreSQL before an upgrade. Never edit past Flyway scripts. The first upgrade renames `accounts` to `users`, preserves account IDs and password hashes, and assigns existing accounts `user-<id>` usernames. Existing browser sessions must sign in again after that upgrade.
 
+## Angular integration
+
+The Angular workspace is in [frontend](frontend/). With the backend running,
+start the frontend on port 4200.
+
+```sh
+cd frontend
+npm ci
+npm start
+```
+
+Open `http://localhost:4200`. Run `npm test` for the frontend tests and
+`npm run build` for a production build in `frontend/dist/webchat/browser`.
+
+Use relative URLs from Angular. In development, use this Angular CLI proxy
+configuration and run `ng serve --proxy-config proxy.conf.json`. [Angular CLI proxy documentation](https://angular.dev/tools/cli/serve#proxying-to-a-backend-server)
+
+```json
+{
+  "/api/**": {"target": "http://localhost:8080"},
+  "/ws": {"target": "http://localhost:8080", "ws": true}
+}
+```
+
+Serve Angular, `/api`, and the WebSocket upgrade at `/ws` under one HTTPS
+origin in production. Set `WS_ALLOWED_ORIGINS` to that exact origin.
+
+1. Register with `POST /api/auth/register`. Fetch `GET /api/auth/browser/csrf`
+   for the JSON `headerName` and masked `token`. Keep that proof in memory for
+   same-origin requests. Send it as the named header on mutating requests,
+   including multipart uploads. The matching CSRF cookie is HttpOnly.
+2. Send `{ "identifier": "alice", "password": "..." }` to
+   `POST /api/auth/browser/login`. This sets the access and refresh cookies and
+   returns `204`. Use `GET /api/users/me` to load the signed-in user.
+3. On `401`, serialize attempts to `POST /api/auth/browser/refresh` (empty
+   body and CSRF header) so concurrent requests and tabs do not replay a
+   rotated refresh token. Retry the original request once after `204`.
+   Route to Angular's login page if refresh returns `401`. Use
+   `POST /api/auth/browser/logout` with the same CSRF header to revoke the session.
+4. Fetch `GET /api/socket-csrf` for a fresh single-use ticket on each
+   WebSocket connection. Pass it as the STOMP `X-XSRF-TOKEN` header.
+   This ticket is separate from the HTTP CSRF proof.
+
 ## Attachments
 
-The chat composer accepts one attachment per message and an optional caption.
+The API accepts one attachment per message and an optional caption.
 Supported inline formats include PNG, JPEG, GIF, WebP, MP3, WAV, Ogg audio,
 WebM audio/video, and MP4. Other files are available as downloads. The browser
 uses its own media decoders. Recording requires microphone permission and a
@@ -50,6 +93,14 @@ Upload the multipart part named `file` to
 in `/app/chat.send`. Reuse the same attachment ID and `clientMessageId` when
 retrying a submission. The message projection includes attachment metadata.
 Fetch content at `GET /api/conversations/{conversationId}/attachments/{id}`.
+
+```sh
+curl -H "Authorization: Bearer $ACCESS_TOKEN" -F "file=@photo.png" \
+  http://localhost:8080/api/conversations/42/attachments
+curl -H "Authorization: Bearer $ACCESS_TOKEN" -o photo.png \
+  "http://localhost:8080/api/conversations/42/attachments/$ATTACHMENT_ID?download=true"
+```
+
 Use the same authentication as for message history. The endpoint supports byte
 ranges and accepts `?download=true` to force a download. Unsent uploads expire
 after 24 hours. Deleting a message for everyone revokes access immediately and

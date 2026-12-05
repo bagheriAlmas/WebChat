@@ -1,0 +1,176 @@
+<main class="workspace" [class.thread-open]="chat.selected()" (window:focus)="queueRead()" (document:visibilitychange)="queueRead()">
+  <aside class="sidebar">
+    <header class="side-head">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">⌁</span> وب‌چت</div>
+      <button class="quiet" type="button" (click)="signOut()">خروج</button>
+    </header>
+    <div class="account">
+      <span class="avatar">{{ initials(api.user()?.displayName || '') }}</span>
+      <div><strong>{{ api.user()?.displayName }}</strong><small dir="ltr">&#64;{{ api.user()?.username }}</small></div>
+      <span class="connection" [class.connected]="chat.connected()" role="status">{{ chat.connected() ? 'متصل' : 'در حال اتصال' }}</span>
+    </div>
+    <form class="search" (ngSubmit)="findUsers()">
+      <input id="user-query" name="userQuery" [(ngModel)]="userQuery" aria-label="جست‌وجوی کاربر" placeholder="نام یا نام کاربری">
+      <button type="submit">جست‌وجو</button>
+    </form>
+    @if (people().length) {
+      <div class="people">
+        @for (person of people(); track person.id) {
+          <button type="button" (click)="open(person)">
+            {{ person.displayName }} <small dir="ltr">&#64;{{ person.username }}</small>
+          </button>
+        }
+      </div>
+    } @else if (searchedUsers()) {
+      <p class="side-empty" role="status">کاربری پیدا نشد.</p>
+    }
+    <h2 class="side-label">گفت‌وگوها @if (chat.unread()) { <span class="badge">{{ chat.unread() }}</span> }</h2>
+    <nav class="conversations" aria-label="گفت‌وگوها">
+      @for (view of chat.conversations(); track view.conversation.id) {
+        <button class="conversation" type="button" [class.active]="view.conversation.id === chat.selected()?.conversation?.id"
+                (click)="select(view)">
+          <span class="avatar" [class.online]="view.presence?.online">{{ initials(view.conversation.displayName) }}</span>
+          <span class="conversation-copy">
+            <strong>{{ view.conversation.displayName }}</strong>
+            <small>{{ view.conversation.latestContent || 'گفت‌وگوی جدید' }}</small>
+          </span>
+          @if (view.conversation.unread) { <span class="badge">{{ view.conversation.unread }}</span> }
+        </button>
+      } @empty {
+        <p class="side-empty">برای شروع، یک کاربر را جست‌وجو کنید.</p>
+      }
+      @if (chat.moreConversations()) {
+        <button class="quiet more" type="button" (click)="attempt(() => chat.loadLists(true))">گفت‌وگوهای بیشتر</button>
+      }
+    </nav>
+    <details class="block-list">
+      <summary>کاربران مسدودشده</summary>
+      @for (user of chat.blocks(); track user.id) {
+        <div>{{ user.displayName }} <button class="quiet" (click)="attempt(() => chat.block(user.id, false))">رفع مسدودی</button></div>
+      } @empty { <p>کاربری مسدود نشده است.</p> }
+    </details>
+  </aside>
+
+  @if (chat.selected(); as view) {
+    <section class="thread">
+      <header class="thread-head">
+        <button type="button" class="back quiet" (click)="select(null)" aria-label="برگشت به گفت‌وگوها">←</button>
+        <span class="avatar" [class.online]="view.presence?.online">{{ initials(view.conversation.displayName) }}</span>
+        <div class="thread-name">
+          <h1>{{ view.conversation.displayName }}</h1>
+          <small>{{ chat.typing() ? 'در حال نوشتن…' : view.presence?.online ? 'آنلاین' : view.presence?.lastSeenAt ? 'آخرین بازدید ' + time(view.presence!.lastSeenAt!) : '' }}</small>
+        </div>
+        <button type="button" class="quiet" (click)="searchingMessages.set(!searchingMessages())">جست‌وجو</button>
+        <button type="button" class="quiet" (click)="toggleBlock()">{{ selectedBlocked() ? 'رفع مسدودی' : 'مسدود کردن' }}</button>
+      </header>
+      @if (searchingMessages()) {
+        <form class="search message-search" (ngSubmit)="findMessages()">
+          <input name="messageQuery" [(ngModel)]="messageQuery" aria-label="جست‌وجوی پیام" placeholder="متن پیام یا نام پیوست">
+          <button type="submit">جست‌وجو</button>
+        </form>
+        @if (results().length) {
+          <ul class="search-results">
+            @for (message of results(); track message.id) { <li>{{ label(message) }}</li> }
+          </ul>
+        } @else if (searchedMessages()) {
+          <p class="message-search muted" role="status">پیامی پیدا نشد.</p>
+        }
+      }
+      <div class="timeline" #timeline (scroll)="queueRead()" aria-label="تاریخچهٔ پیام‌ها">
+        @if (chat.older()) { <button type="button" class="quiet older" (click)="loadOlder()">پیام‌های قدیمی‌تر</button> }
+        @for (message of chat.messages(); track message.id) {
+          <article class="bubble" [class.own]="message.senderId === api.user()?.id" [attr.data-message-id]="message.id">
+            @if (message.replyToMessageId && !message.deletedAt) {
+              <blockquote>{{ message.replyPreview || 'پیام مرجع در دسترس نیست' }}</blockquote>
+            }
+            @if (message.deletedAt) {
+              <p class="muted">پیام حذف شده</p>
+            } @else {
+              @if (message.content) { <p class="message-text" dir="auto">{{ message.content }}</p> }
+              @if (message.attachment; as attachment) {
+                @switch (attachment.kind) {
+                  @case ('IMAGE') { <img class="message-media" [src]="url(message)" [alt]="attachment.filename" loading="lazy"> }
+                  @case ('VOICE') { <audio class="message-media" [src]="url(message)" controls preload="none"></audio> }
+                  @case ('VIDEO') { <video class="message-media" [src]="url(message)" controls preload="none" playsinline></video> }
+                }
+                <a class="download" [href]="url(message) + '?download=true'" download>
+                  ↓ {{ attachment.filename }} <small>{{ size(attachment.sizeBytes) }}</small>
+                </a>
+              }
+            }
+            <footer>
+              @if (message.editedAt && !message.deletedAt) { <span>ویرایش‌شده</span> }
+              <time [attr.datetime]="message.createdAt">{{ time(message.createdAt) }}</time>
+              @if (message.senderId === api.user()?.id && !message.deletedAt) {
+                <span class="receipt" [class.read]="message.readAt"
+                      [attr.title]="message.readAt ? 'خوانده شد' : message.deliveredAt ? 'تحویل شد' : 'ارسال شد'">{{ message.deliveredAt ? '✓✓' : '✓' }}</span>
+              }
+              <details class="message-menu">
+                <summary aria-label="عملیات پیام">⋯</summary>
+                <div>
+                  @if (!message.deletedAt) {
+                    <button (click)="reply.set(message); editing.set(null)">پاسخ</button>
+                  }
+                  <button (click)="chat.action('delete', {conversationId: message.conversationId, messageId: message.id, mode: 'DELETE_FOR_ME'})">حذف برای من</button>
+                  @if (message.senderId === api.user()?.id && !message.deletedAt) {
+                    <button (click)="beginEdit(message)">ویرایش</button>
+                    <button (click)="chat.action('delete', {conversationId: message.conversationId, messageId: message.id, mode: 'DELETE_FOR_EVERYONE'})">حذف برای همه</button>
+                  }
+                </div>
+              </details>
+            </footer>
+          </article>
+        }
+        @for (entry of chat.pending(); track entry.draft.clientMessageId) {
+          <article class="bubble own pending">
+            <p class="message-text" dir="auto">{{ entry.draft.content || entry.draft.attachmentName }}</p>
+            @if (entry.state === 'failed') {
+              <button class="quiet" (click)="chat.retry(entry.draft.clientMessageId)">ارسال ناموفق · تلاش مجدد</button>
+            } @else { <small>در انتظار ارسال</small> }
+          </article>
+        }
+        @if (!chat.messages().length && !chat.pending().length) {
+          <p class="thread-empty">اولین پیام را بفرستید.</p>
+        }
+      </div>
+
+      <form class="composer" (ngSubmit)="send()">
+        @if (reply(); as message) {
+          <div class="preview-bar"><span>پاسخ به {{ label(message) }}</span><button type="button" class="quiet" (click)="reply.set(null)">لغو</button></div>
+        }
+        @if (editing()) {
+          <div class="preview-bar"><span>ویرایش پیام</span><button type="button" class="quiet" (click)="editing.set(null); draft = ''">لغو</button></div>
+        }
+        @if (file(); as selectedFile) {
+          <div class="preview-bar">
+            <span>{{ selectedFile.name }}</span><button type="button" class="quiet" (click)="clearFile()">{{ uploading() ? 'لغو آپلود' : 'حذف پیوست' }}</button>
+          </div>
+          @if (preview() && selectedFile.type.startsWith('audio/')) { <audio class="message-media" [src]="preview()" controls></audio> }
+          @if (preview() && selectedFile.type.startsWith('image/')) { <img class="message-media" [src]="preview()" [alt]="selectedFile.name"> }
+          @if (preview() && selectedFile.type.startsWith('video/')) { <video class="message-media" [src]="preview()" controls preload="metadata"></video> }
+        }
+        @if (uploading()) { <progress max="100" [attr.value]="progress()" aria-label="پیشرفت آپلود"></progress> }
+        @if (recordingError()) { <p class="error" role="alert">{{ recordingError() }}</p> }
+        <textarea name="draft" id="draft" [(ngModel)]="draft" (ngModelChange)="typing()" maxlength="4000" rows="2"
+                  placeholder="پیام خود را بنویسید…" aria-label="متن پیام" dir="auto"></textarea>
+        <div class="composer-tools">
+          <input #fileInput id="attachment-file" type="file" class="visually-hidden" (change)="pick($event)" aria-label="انتخاب پیوست">
+          <button type="button" class="quiet" (click)="fileInput.click()" [disabled]="uploading() || !!editing()">پیوست</button>
+          <button type="button" class="quiet" (click)="toggleRecording()" [disabled]="uploading() || !!editing()">
+            {{ recording() ? 'توقف ضبط' : 'ضبط وویس' }}
+          </button>
+          <button type="submit" class="primary" [disabled]="uploading() || recording()">{{ editing() ? 'ذخیرهٔ ویرایش' : 'ارسال' }}</button>
+        </div>
+      </form>
+    </section>
+  } @else {
+    <section class="empty-panel">
+      <span class="brand-mark" aria-hidden="true">⌁</span>
+      <h1>گفت‌وگوی خود را باز کنید</h1>
+      <p>از فهرست یک گفت‌وگو انتخاب کنید یا کاربر تازه‌ای پیدا کنید.</p>
+    </section>
+  }
+  @if (chat.error()) {
+    <div class="toast" role="alert">{{ chat.error() }} <button (click)="chat.error.set('')" aria-label="بستن پیام">×</button></div>
+  }
+</main>

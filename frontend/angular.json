@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "projects": {
+    "webchat": {
+      "projectType": "application",
+      "root": "",
+      "sourceRoot": "src",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:application",
+          "options": {
+            "browser": "src/main.ts",
+            "index": "src/index.html",
+            "tsConfig": "tsconfig.app.json",
+            "styles": ["src/styles.css"],
+            "outputPath": "dist/webchat"
+          },
+          "configurations": {
+            "production": {"outputHashing": "all"},
+            "development": {"optimization": false, "sourceMap": true}
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular/build:dev-server",
+          "options": {"proxyConfig": "proxy.conf.json"},
+          "configurations": {"development": {"buildTarget": "webchat:build:development"}},
+          "defaultConfiguration": "development"
+        },
+        "test": {"builder": "@angular/build:unit-test"}
+      }
+    }
+  },
+  "cli": {
+    "analytics": false
+  }
+}

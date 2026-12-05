@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseCookie;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -24,7 +25,6 @@ import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
@@ -68,23 +68,28 @@ class SecurityConfiguration {
                                           @Value("${webchat.production:false}") boolean production,
                                           @Value("${webchat.metrics-token:}") String metricsToken) throws Exception {
         var paths = PathPatternRequestMatcher.withDefaults();
-        var publicPages = new OrRequestMatcher(paths.matcher("/login"), paths.matcher("/register"),
-                paths.matcher("/styles.css"), paths.matcher("/chat.js"), paths.matcher("/error"),
-                paths.matcher("/webjars/**"), paths.matcher("/browser/refresh"), paths.matcher("/logout"),
-                paths.matcher("/api/auth/**"));
+        var browserAuth = paths.matcher("/api/auth/browser/**");
+        var publicAuth = new OrRequestMatcher(
+                paths.matcher(HttpMethod.GET, "/api/auth/browser/csrf"),
+                paths.matcher(HttpMethod.POST, "/api/auth/browser/login"),
+                paths.matcher(HttpMethod.POST, "/api/auth/browser/refresh"),
+                paths.matcher(HttpMethod.POST, "/api/auth/browser/logout"),
+                paths.matcher(HttpMethod.POST, "/api/auth/register"),
+                paths.matcher(HttpMethod.POST, "/api/auth/login"),
+                paths.matcher(HttpMethod.POST, "/api/auth/refresh"),
+                paths.matcher(HttpMethod.POST, "/api/auth/logout"));
         if (!metricsToken.isEmpty() && metricsToken.length() < 32) {
             throw new IllegalArgumentException("MANAGEMENT_METRICS_TOKEN must contain at least 32 characters");
         }
         var websocket = paths.matcher("/ws");
         var metrics = new OrRequestMatcher(paths.matcher("/actuator/metrics"), paths.matcher("/actuator/metrics/**"));
         var api = paths.matcher("/api/**");
-        var login = new LoginUrlAuthenticationEntryPoint("/login");
         var bearer = new DefaultBearerTokenResolver();
 
         http.headers(headers -> headers.contentSecurityPolicy(csp -> csp.policyDirectives(
                         "default-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")))
                 .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers(publicPages, websocket).permitAll()
+                        .requestMatchers(publicAuth, websocket).permitAll()
                         .requestMatchers(metrics).access((authentication, context) -> {
                             String actual = context.getRequest().getHeader("X-Management-Token");
                             boolean allowed = !metricsToken.isEmpty() && actual != null
@@ -93,34 +98,26 @@ class SecurityConfiguration {
                             return new org.springframework.security.authorization.AuthorizationDecision(allowed);
                         })
                         .requestMatchers("/actuator/**").denyAll()
-                        .anyRequest().authenticated())
+                        .requestMatchers(api).authenticated()
+                        .anyRequest().permitAll())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(csrf -> csrf.csrfTokenRepository(new CookieCsrfTokenRepository())
-                        .ignoringRequestMatchers(request -> api.matches(request)
-                                && (bearerHeader(request) || (cookie(request, AUTH_COOKIE) == null
+                        .ignoringRequestMatchers(request -> !browserAuth.matches(request)
+                                && (!api.matches(request) || bearerHeader(request) || (cookie(request, AUTH_COOKIE) == null
                                 && cookie(request, REFRESH_COOKIE) == null))))
                 .requestCache(cache -> cache.disable())
                 .logout(logout -> logout.disable())
                 .exceptionHandling(errors -> errors
-                        .authenticationEntryPoint((request, response, cause) -> {
-                            if (api.matches(request) || websocket.matches(request)) {
-                                ApiErrors.write(response, 401, "INVALID_AUTHENTICATION");
-                            } else {
-                                login.commence(request, response, cause);
-                            }
-                        })
+                        .authenticationEntryPoint((request, response, cause) ->
+                                ApiErrors.write(response, 401, "INVALID_AUTHENTICATION"))
                         .accessDeniedHandler((request, response, cause) -> ApiErrors.write(response, 403, "ACCESS_DENIED")))
                 .oauth2ResourceServer(resource -> resource
-                        .authenticationEntryPoint((request, response, cause) -> {
-                            if (api.matches(request) || websocket.matches(request)) {
-                                ApiErrors.write(response, 401, "INVALID_AUTHENTICATION");
-                            } else {
-                                writeCookie(response, AUTH_COOKIE, "", Duration.ZERO, request.isSecure());
-                                login.commence(request, response, cause);
-                            }
-                        })
+                        .authenticationEntryPoint((request, response, cause) ->
+                                ApiErrors.write(response, 401, "INVALID_AUTHENTICATION"))
                         .bearerTokenResolver(request -> {
-                            if (publicPages.matches(request) || metrics.matches(request)) return null;
+                            if (publicAuth.matches(request) || (!api.matches(request) && !websocket.matches(request))) {
+                                return null;
+                            }
                             String header = bearer.resolve(request);
                             return header == null ? cookie(request, AUTH_COOKIE) : header;
                         })
