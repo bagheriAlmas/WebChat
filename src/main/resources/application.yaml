@@ -1,0 +1,58 @@
+spring:
+  application:
+    name: webChat
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/webchat}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:webchat-local}
+  servlet:
+    multipart:
+      max-file-size: ${ATTACHMENT_MAX_SIZE:50MB}
+      max-request-size: ${ATTACHMENT_MAX_REQUEST_SIZE:51MB}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+
+webchat:
+  attachments:
+    directory: ${ATTACHMENT_DIRECTORY:${user.home}/.webchat/attachments}
+  jwt-secret: ${JWT_SECRET:}
+  production: false
+  metrics-token: ${MANAGEMENT_METRICS_TOKEN:}
+  websocket:
+    origins: ${WS_ALLOWED_ORIGINS:http://localhost:8080,http://127.0.0.1:8080}
+    heartbeat-ms: ${WS_HEARTBEAT_MS:10000}
+    inactivity-seconds: ${WS_INACTIVITY_SECONDS:35}
+    per-user-limit: ${WS_PER_USER_LIMIT:5}
+    connection-limit: ${WS_CONNECTION_LIMIT:1000}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: metrics
+
+server:
+  error:
+    include-message: never
+    include-stacktrace: never
+  tomcat:
+    max-http-form-post-size: 32KB
+  forward-headers-strategy: none
+
+---
+spring:
+  config:
+    activate:
+      on-profile: production
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+
+webchat:
+  production: true
+  jwt-secret: ${JWT_SECRET}
+  websocket:
+    origins: ${WS_ALLOWED_ORIGINS}

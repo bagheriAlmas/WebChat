@@ -1,0 +1,27 @@
+ALTER TABLE accounts RENAME TO users;
+ALTER TABLE users ADD COLUMN username VARCHAR(40);
+UPDATE users SET username = 'user-' || CAST(id AS VARCHAR(20));
+ALTER TABLE users ALTER COLUMN username SET NOT NULL;
+ALTER TABLE users ADD CONSTRAINT users_username_unique UNIQUE (username);
+ALTER TABLE users ADD COLUMN avatar_url VARCHAR(512);
+ALTER TABLE users ADD COLUMN bio VARCHAR(500) NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN last_seen_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE users ADD COLUMN created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE users ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE users ADD COLUMN sync_revision BIGINT NOT NULL DEFAULT 0;
+
+CREATE TABLE auth_sessions (
+    id UUID PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id),
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    revoked_at TIMESTAMP WITH TIME ZONE
+);
+
+CREATE TABLE refresh_tokens (
+    token_hash CHAR(64) PRIMARY KEY,
+    session_id UUID NOT NULL REFERENCES auth_sessions(id) ON DELETE CASCADE,
+    used_at TIMESTAMP WITH TIME ZONE
+);
+CREATE INDEX refresh_tokens_session_idx ON refresh_tokens(session_id);
+CREATE INDEX auth_sessions_expiry_idx ON auth_sessions(expires_at);

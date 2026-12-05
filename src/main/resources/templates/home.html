@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" th:content="${csrfToken}">
+  <meta name="csrf-header" th:content="${csrfHeader}">
+  <meta name="attachment-limit" th:content="${attachmentLimit}">
+  <meta name="viewer" th:content="${userId}">
+  <title>خانه | وب‌چت</title>
+  <link rel="stylesheet" th:href="@{/styles.css}">
+  <script defer th:src="@{/chat.js}"></script>
+</head>
+<body>
+  <main class="chat">
+    <header class="chat-header">
+      <div>
+        <h1><bdi th:text="${name}"></bdi>، خوش آمدید!</h1>
+        <p id="connection" role="status">در حال اتصال</p>
+      </div>
+      <form method="post" th:action="@{/logout}"><button type="submit">خروج</button></form>
+    </header>
+    <div class="chat-layout">
+      <aside>
+        <form id="user-search" role="search">
+          <label for="user-query">پیدا کردن کاربر</label>
+          <div class="inline"><input id="user-query" minlength="2" maxlength="80" required><button>جست‌وجو</button></div>
+        </form>
+        <ul id="people"></ul>
+        <h2>گفت‌وگوها <span id="unread"></span></h2>
+        <ul id="conversations"></ul>
+        <button id="more-conversations" hidden>گفت‌وگوهای بیشتر</button>
+        <details><summary>کاربران مسدودشده</summary><ul id="blocks"></ul></details>
+      </aside>
+
+      <section aria-label="پیام‌ها">
+        <p id="empty-chat">یک گفت‌وگو انتخاب کنید یا کاربری را پیدا کنید.</p>
+        <div id="thread" hidden>
+          <header class="chat-header">
+            <div><h2 id="peer-name"></h2><p id="presence"></p></div>
+            <button type="button" id="block">مسدود کردن</button>
+          </header>
+          <form id="message-search" role="search">
+            <label for="message-query">جست‌وجو در پیام‌ها</label>
+            <div class="inline"><input id="message-query" minlength="2" maxlength="100" required><button>جست‌وجو</button></div>
+          </form>
+          <ul id="search-results"></ul>
+          <button id="older" hidden>پیام‌های قدیمی‌تر</button>
+          <ol id="messages" aria-label="تاریخچهٔ پیام‌ها"></ol>
+          <p id="typing" role="status"></p>
+          <p id="reply" hidden></p>
+          <form id="composer">
+            <label for="draft">متن پیام</label>
+            <textarea id="draft" rows="2" maxlength="4000"></textarea>
+            <div class="attachment-tools">
+              <label for="attachment-file">انتخاب عکس، وویس، ویدیو یا فایل</label>
+              <input id="attachment-file" type="file">
+              <button type="button" id="record-voice">ضبط وویس</button>
+            </div>
+            <div id="attachment-preview" hidden></div>
+            <progress id="attachment-progress" max="100" aria-label="پیشرفت آپلود" hidden></progress>
+            <p id="attachment-status" role="status" hidden></p>
+            <button type="submit" id="send-message">ارسال</button>
+          </form>
+        </div>
+      </section>
+    </div>
+    <p id="chat-error" class="error" role="alert" hidden></p>
+  </main>
+</body>
+</html>

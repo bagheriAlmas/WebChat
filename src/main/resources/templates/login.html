@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ورود | وب‌چت</title>
+  <link rel="stylesheet" th:href="@{/styles.css}">
+</head>
+<body>
+  <main>
+    <h1>ورود به وب‌چت</h1>
+    <p class="notice error" role="alert" th:if="${param.error}">ایمیل یا رمز عبور اشتباه است.</p>
+    <p class="notice" role="status" th:if="${param.registered}">حساب شما ساخته شد. وارد شوید.</p>
+    <p class="notice" role="status" th:if="${param.logout}">از حساب خود خارج شدید.</p>
+    <form method="post" th:action="@{/login}">
+      <label for="username">ایمیل یا نام کاربری</label>
+      <input id="username" name="username" type="text" dir="ltr" autocomplete="username" maxlength="254" required>
+      <label for="password">رمز عبور</label>
+      <input id="password" name="password" type="password" dir="ltr" autocomplete="current-password" maxlength="72" required>
+      <button type="submit">ورود</button>
+    </form>
+    <p>حساب ندارید؟ <a th:href="@{/register}">ثبت‌نام کنید</a></p>
+  </main>
+</body>
+</html>
